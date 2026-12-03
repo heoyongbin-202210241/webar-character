@@ -70,14 +70,15 @@
   .card .btn{width:100%;flex:none;margin-top:8px}
   #loadMsg{font-size:13px;color:var(--muted);text-align:center;margin-top:10px;min-height:18px;line-height:1.45}
   /* 동작 버튼 줄 */
-  .actions{display:flex;align-items:center;gap:8px;align-self:flex-start;pointer-events:none;max-width:100%;flex-wrap:wrap}
+  .actions{display:flex;flex-direction:column;align-items:flex-start;gap:8px;align-self:stretch;pointer-events:none}
   .chip{pointer-events:auto;height:42px;padding:0 14px;border-radius:999px;border:1px solid var(--line);
     background:var(--panel);color:var(--text);font-size:14.5px;font-weight:700;font-family:inherit;
     backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);white-space:nowrap}
   .chip:active{transform:scale(.95)}
   .chip:disabled{opacity:.38}
   .chip.act{background:rgba(139,92,246,.22);border-color:rgba(139,92,246,.55)}
-  #actList{display:flex;gap:8px;flex-wrap:wrap}
+  #actList{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
+  #actList .chip{padding:0 8px;font-size:14px}
   #actList.collapsed{display:none}
   /* 말풍선 */
   #bubble{position:fixed;left:0;top:0;transform:translate(-50%,-100%) scale(.85);transform-origin:50% 100%;
@@ -114,7 +115,7 @@
 
 <div id="ui">
   <div class="row top">
-    <div class="badge" id="modeBadge">🧪 <b>시뮬레이션 모드</b> · v0.5</div>
+    <div class="badge" id="modeBadge">🧪 <b>시뮬레이션 모드</b> · v0.7</div>
     <div class="row">
       <button class="icon-btn" id="helpBtn" aria-label="도움말">?</button>
       <button class="icon-btn" id="muteBtn" aria-label="소리 켜기/끄기">🔊</button>
@@ -128,6 +129,9 @@
         <button class="chip act" data-act="jump" disabled>⤒ 점프</button>
         <button class="chip act" data-act="wave" disabled>👋 손 흔들기</button>
         <button class="chip act" data-act="dance" disabled>💃 춤</button>
+        <button class="chip act" data-act="cloneAdd" disabled>➕ 늘어나기</button>
+        <button class="chip act" data-act="cloneRemove" disabled>➖ 줄어들기</button>
+        <button class="chip act" data-act="transform" disabled>✨ 변신</button>
       </div>
     </div>
     <div class="btns">
@@ -199,7 +203,10 @@
       <li><span>🤖</span><span><b>캐릭터 한 번 탭</b>: 랜덤 동작 반복 시작</span></li>
       <li><span>👋</span><span><b>캐릭터 두 번 탭</b>: 나를 바라보며 손 흔들기</span></li>
       <li><span>📍</span><span><b>빈 곳 탭</b>: 랜덤 동작을 멈추고 그곳으로 걸어오기 (이동 범위 끝까지)</span></li>
-      <li><span>🎮</span><span><b>동작 버튼</b>: 점프·손 흔들기·춤 1회 실행 (버튼 줄은 접었다 펼 수 있어요)</span></li>
+      <li><span>🎮</span><span><b>동작 버튼</b>: 점프·손 흔들기·춤·변신 1회 실행 (버튼 줄은 접었다 펼 수 있어요)</span></li>
+      <li><span>➕</span><span><b>늘어나기/줄어들기</b>: 메타몽이 최대 5마리까지 늘어나 함께 움직여요</span></li>
+      <li><span>💜</span><span><b>쓰다듬기</b>: 캐릭터 위를 문지르거나 길게 누르기 (여러 번 하면 하트눈!)</span></li>
+      <li><span>😊</span><span><b>표정</b>: 웃음·놀람·간지러움·하트눈·졸림·지침이 상황에 맞게 바뀌어요</span></li>
       <li><span>■</span><span><b>정지</b>: 모든 동작 멈춤</span></li>
       <li><span>🤏</span><span><b>두 손가락 벌리기/오므리기</b>: 크기 0.5~3배</span></li>
       <li><span>🔄</span><span><b>두 손가락 돌리기</b>: 캐릭터 회전</span></li>
@@ -226,12 +233,13 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 window.THREE = THREE;   // 8th Wall의 three.js 연동 모듈이 window.THREE를 사용합니다
 
 /* =========================================================
    설정값
    ========================================================= */
-const VERSION     = 'v0.5';
+const VERSION     = 'v0.7';
 const BASE_HEIGHT = 0.15;          // 기본 캐릭터 키 (m)
 const UNIT_H      = 1.18;          // 모델 내부 단위 높이
 const AREA_RADIUS = 0.40;          // 이동 가능 반경 (m), 크기와 무관하게 고정
@@ -320,6 +328,7 @@ function buildShared(scene){
     new THREE.MeshBasicMaterial({ color: 0x8B5CF6, transparent: true, opacity: 0.95, depthWrite: false })));
   reticle.rotation.x = -Math.PI/2; reticle.visible = false; scene.add(reticle);
 
+  particles = createParticles(scene);
   return { area, shadow, reticle };
 }
 
@@ -330,7 +339,7 @@ function createCharacter(){
   const root   = new THREE.Group();
   const scaler = new THREE.Group();
   const body   = new THREE.Group();
-  root.add(scaler); scaler.add(body);
+  const fx = new THREE.Group(); root.add(scaler); scaler.add(fx); fx.add(body);   // fx: 변신 연출용
 
   const std = (color, o={}) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.05, ...o });
   const M = {
@@ -381,7 +390,7 @@ function createCharacter(){
     new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }), 0, 0.6, 0);
   scaler.add(hit);
 
-  return { kind: 'robot', unitH: UNIT_H, root, scaler, body, head, legs, arms, eyes, hit };
+  return { kind: 'robot', unitH: UNIT_H, root, scaler, fx, body, head, legs, arms, eyes, hit };
 }
 
 /* =========================================================
@@ -402,8 +411,8 @@ loadModel();
 
 function createGlbCharacter(gltf){
   const root = new THREE.Group(), scaler = new THREE.Group(), body = new THREE.Group();
-  root.add(scaler); scaler.add(body);
-  const model = gltf.scene;
+  const fx = new THREE.Group(); root.add(scaler); scaler.add(fx); fx.add(body);   // fx: 변신 연출용
+  const model = SkeletonUtils.clone(gltf.scene);   // 복제를 위해 원본은 그대로 두고 사본 사용
   body.add(model);
   // 크기는 기본 자세(바인드 포즈)의 지오메트리 범위로 계산
   const bbox = new THREE.Box3();
@@ -427,7 +436,8 @@ function createGlbCharacter(gltf){
     if (['Jump', 'Happy', 'Squish'].includes(clip.name)){ a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
     actions[clip.name] = a; durations[clip.name] = clip.duration;
   }
-  const o = { kind: 'glb', unitH, root, scaler, body, hit, mixer, actions, durations, current: null, jumpId: 0 };
+  const o = { kind: 'glb', unitH, root, scaler, fx, body, hit, mixer, actions, durations, current: null, jumpId: 0 };
+  try { o.face = buildFace(model); } catch (e) { console.warn('표정 준비 실패', e); o.face = null; }
   playClip(o, 'Idle');
   return o;
 }
@@ -439,18 +449,21 @@ function playClip(o, name, fade = 0.2){
   if (prev && prev !== next) prev.crossFadeTo(next, fade, false);
   o.current = name;
 }
-// 매 프레임: 상태에 맞는 애니메이션 선택
-function updateGlbAnimation(o, dt){
-  let want = 'Idle', fade = 0.2;
-  if (ch.jump){ want = 'Jump'; fade = 0.08; }
-  else if (ch.special) want = ch.special;
-  else if (ch.waving) want = 'Wave';
-  else if (ch.moving) want = 'Walk';
-  if (!o.actions[want]) want = ch.moving && o.actions.Walk ? 'Walk' : 'Idle';
-  const newJump = ch.jump && ch.jump.id !== o.jumpId;
-  if (newJump) o.jumpId = ch.jump.id;
-  if (want !== o.current || newJump) playClip(o, want, fade);
-  if (o.actions.Walk) o.actions.Walk.timeScale = 1 / Math.sqrt(ch.userScale);
+// 원본 캐릭터 상태 → 재생할 애니메이션 이름
+function leaderWant(){
+  if (ch.jump) return 'Jump';
+  if (ch.special) return ch.special;
+  if (ch.waving) return 'Wave';
+  if (ch.moving) return 'Walk';
+  return 'Idle';
+}
+// 매 프레임: 원하는 애니메이션으로 전환 (원본·복제 공용)
+function updateGlbAnim(o, want, jumpId, scale, dt){
+  if (!o.actions[want]) want = want === 'Walk' || !o.actions.Idle ? (o.actions.Walk ? 'Walk' : 'Idle') : 'Idle';
+  const newJump = want === 'Jump' && jumpId && jumpId !== o.jumpId;
+  if (newJump) o.jumpId = jumpId;
+  if (want !== o.current || newJump) playClip(o, want, want === 'Jump' ? 0.08 : 0.2);
+  if (o.actions.Walk) o.actions.Walk.timeScale = 1 / Math.sqrt(scale);
   o.mixer.update(dt);
 }
 
@@ -508,6 +521,9 @@ const sfx = (() => {
     start(){ tone({ f0: 520, dur: 0.09, vol: 0.18 }); tone({ f0: 780, dur: 0.12, vol: 0.18, delay: 0.08 }); },
     stop(){ tone({ f0: 620, dur: 0.08, vol: 0.16 }); tone({ f0: 410, dur: 0.12, vol: 0.16, delay: 0.07 }); },
     click(){ tone({ f0: 1400, f1: 900, dur: 0.05, type: 'triangle', vol: 0.16 }); },
+    poof(){ noise({ dur: 0.28, freq: 700, q: 0.7, vol: 0.32, type: 'lowpass' });
+            tone({ f0: 320, f1: 110, dur: 0.22, vol: 0.18 }); },
+    heart(){ tone({ f0: 1250, f1: 1650, dur: 0.09, vol: 0.09 }); tone({ f0: 1650, f1: 2000, dur: 0.08, vol: 0.07, delay: 0.08 }); },
     talk(){ tone({ f0: 880, f1: 1180, dur: 0.06, vol: 0.09 }); tone({ f0: 1040, f1: 760, dur: 0.07, vol: 0.08, delay: 0.07 }); },
     get muted(){ return muted; },
     setMuted(m){
@@ -529,7 +545,7 @@ const ch = {
   yaw: 0, userScale: 1, looping: false, action: null, lastType: null, pauseTimer: 0,
   walkPhase: 0, moving: false, moveBlend: 0, jump: null, waving: false,
   pose: { ...NEUTRAL }, popT: 1, blinkT: 2.5, time: 0,
-  manual: null, special: null,              // 사용자가 지시한 동작 (탭 이동, 동작 버튼, 인사) — 랜덤 반복보다 우선
+  manual: null, special: null, tf: null, waveFxT: 0, noteT: 0, exprHold: null, idleT: 0, eyeBlinkT: 3,              // 사용자가 지시한 동작 (탭 이동, 동작 버튼, 인사) — 랜덤 반복보다 우선
   talkTimer: 6
 };
 
@@ -540,7 +556,10 @@ const LINES = {
   wave:  ['안녕!', '반가워!'],
   jump:  ['점프!', '영차!'],
   place: ['반가워!', '여기 어디야?'],
-  dance: ['따라 해 봐!', '둠칫둠칫~', '춤추자!']
+  dance: ['따라 해 봐!', '둠칫둠칫~', '춤추자!'],
+  pet:   ['간지러워!', '좋아~', '헤헤', '더 해 줘!'],
+  transform: ['변신!', '짜잔~', '이번엔 뭘로 변할까?'],
+  clone: ['나도 있어!', '친구 등장!', '우리 많아졌다!']
 };
 const pick = arr => arr[(Math.random() * arr.length) | 0];
 const bubbleEl = document.getElementById('bubble');
@@ -555,6 +574,8 @@ function say(text, { soft = false } = {}){
   bubbleTimer = setTimeout(() => bubbleEl.classList.remove('show'), 2500);
   sfx.talk();
   ch.talkTimer = 8 + Math.random() * 7;
+  if (['더워…', '힘들다…', '추워…'].includes(text)) setExpr('tired', 2.6);   // 대사에 맞는 표정
+  else if (text === '졸려…') setExpr('sleepy', 2.6);
 }
 function hideBubble(){ clearTimeout(bubbleTimer); bubbleEl.classList.remove('show'); bubbleUntil = 0; }
 const _bv = new THREE.Vector3();
@@ -599,7 +620,7 @@ function evalJump(dt){
     return { y: 4*k*(1-k), crouch: 0, phase: 'air', k };
   }
   t -= JUMP.air;
-  if (!j.landed){ j.landed = true; sfx.land(); }
+  if (!j.landed){ j.landed = true; sfx.land(); fxLand(ch.pos); }
   if (t < JUMP.land) return { y: 0, crouch: Math.sin((1 - t/JUMP.land)*Math.PI/2)*0.8, phase: 'land', k: 1 };
   ch.jump = null;
   return { y: 0, crouch: 0, phase: null, k: 0 };
@@ -630,7 +651,7 @@ function stepWalk(a, dt){
 }
 
 const ACTIONS = { walk: 3, walkJump: 2, walkWave: 1.5, jump: 1.5, doubleJump: 1, wave: 1.5, jumpWave: 1, spinJump: 1,
-                  happy: 1.2, squish: 1, dance: 1.8 };
+                  happy: 1.2, squish: 1, dance: 1.8, transform: 0.8 };
 const CLIP_OF = { happy: 'Happy', squish: 'Squish', dance: 'Dance' };
 function pickType(){
   const has = k => !CLIP_OF[k] || (ch.obj && ch.obj.actions && ch.obj.actions[CLIP_OF[k]]);
@@ -656,6 +677,22 @@ function runAction(a, dt){
   }
   switch (a.type){
     case 'goto': return stepWalk(a, dt);            // 탭한 곳으로 걷기
+    case 'pet': {                                    // 쓰다듬기 반응
+      if (!a.started){ a.started = true; ch.special = 'Squish';
+        a.dur = (ch.obj && ch.obj.durations && ch.obj.durations.Squish) || 1.2;
+        say(pick(LINES.pet)); petHearts(); }
+      if (a.t >= a.dur){ ch.special = null; return true; }
+      return false;
+    }
+    case 'transform': {                              // 변신
+      if (!a.started){ a.started = true;
+        ch.tf = { t: 0, shape: pick(SHAPES.filter(x => x !== ch.lastShape)) }; ch.lastShape = ch.tf.shape;
+        say(pick(LINES.transform)); }
+      if (!ch.tf) return true;
+      ch.tf.t = a.t;
+      if (a.t >= TF.total){ ch.tf = null; setExpr('surprise', 0.8); return true; }
+      return false;
+    }
     case 'happy': case 'squish': case 'dance': {     // Blender 애니메이션 재생
       const clip = CLIP_OF[a.type];
       if (!a.started){ a.started = true; ch.special = clip;
@@ -716,6 +753,380 @@ function runAction(a, dt){
   return true;
 }
 
+/* =========================================================
+   표정 (기존 눈·입을 상황에 맞는 모양으로 바꿔 끼우기)
+   ========================================================= */
+const EXPR = {
+  default:  { eyes: null,     mouth: null },        // 원래 얼굴
+  blink:    { eyes: 'line',   mouth: null },        // 눈 깜빡임
+  smile:    { eyes: 'arc',    mouth: 'bigSmile' },  // 웃음 ^ ^
+  surprise: { eyes: 'big',    mouth: 'o' },         // 놀람
+  tickle:   { eyes: 'tickle', mouth: 'bigSmile' },  // 간지러움 > <
+  hearts:   { eyes: 'heart',  mouth: 'bigSmile' },  // 하트눈
+  sleepy:   { eyes: 'sleepy', mouth: 'small' },     // 졸림
+  tired:    { eyes: 'tired',  mouth: 'wavy' }       // 지침
+};
+function buildFace(model){
+  model.updateMatrixWorld(true);
+  const info = [];
+  model.traverse(m => {
+    if (!m.isMesh) return;
+    m.geometry.computeBoundingBox();
+    const bb = m.geometry.boundingBox;
+    info.push({ m, size: bb.getSize(new THREE.Vector3()), c: bb.getCenter(new THREE.Vector3()) });
+  });
+  const eyes = info.filter(x => x.size.x < 0.08 && x.size.y < 0.08).sort((a, b) => a.c.x - b.c.x);
+  const mouth = info.find(x => x.size.x > 0.25 && x.size.x < 0.8 && x.size.y < 0.15);
+  let head = null;
+  model.traverse(b => { if (!head && b.isBone && /head/i.test(b.name)) head = b; });
+  if (eyes.length !== 2 || !mouth || !head) return null;
+
+  const ink = mouth.m.material;
+  const pinkMat = new THREE.MeshStandardMaterial({ color: 0xEC4899, roughness: 0.4, emissive: 0x3a0820 });
+  const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const eyeR = Math.max(eyes[0].size.x, eyes[0].size.y) / 2;
+  const s = eyeR / 0.022, R = 0.0075 * s;
+  const capGeo = new THREE.SphereGeometry(R, 8, 6);
+  const V = p => new THREE.Vector3(p[0], p[1], 0);
+  function stroke(pts, r = R){                  // 둥근 끝을 가진 선
+    const g = new THREE.Group(), v = pts.map(V);
+    const curve = v.length === 2 ? new THREE.LineCurve3(v[0], v[1]) : new THREE.CatmullRomCurve3(v);
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, v.length === 2 ? 2 : 24, r, 6, false), ink));
+    for (const e of [v[0], v[v.length - 1]]){ const c = new THREE.Mesh(capGeo, ink); c.position.copy(e); c.scale.setScalar(r / R); g.add(c); }
+    return g;
+  }
+  const poly = pts => { const g = new THREE.Group(); for (let i=0;i<pts.length-1;i++) g.add(stroke([pts[i], pts[i+1]])); return g; };
+  const sc = (pts, k = s) => pts.map(([x, y]) => [x*k, y*k]);
+  function heartMesh(size){
+    const sh = new THREE.Shape();
+    sh.moveTo(0, -size*0.75);
+    sh.bezierCurveTo(-size*1.25, size*0.05, -size*0.6, size*1.05, 0, size*0.45);
+    sh.bezierCurveTo(size*0.6, size*1.05, size*1.25, size*0.05, 0, -size*0.75);
+    return new THREE.Mesh(new THREE.ShapeGeometry(sh, 16), pinkMat);
+  }
+  function bigEye(){
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(new THREE.CircleGeometry(eyeR*1.55, 24), ink));
+    const hl = new THREE.Mesh(new THREE.CircleGeometry(eyeR*0.5, 16), whiteMat);
+    hl.position.set(eyeR*0.5, eyeR*0.55, 0.001); g.add(hl);
+    return g;
+  }
+  const EYE = {   // [왼쪽 눈, 오른쪽 눈] (화면 기준)
+    line:   () => [stroke(sc([[-0.028,0],[0.028,0]])), stroke(sc([[-0.028,0],[0.028,0]]))],
+    arc:    () => [stroke(sc([[-0.03,-0.01],[0,0.018],[0.03,-0.01]])), stroke(sc([[-0.03,-0.01],[0,0.018],[0.03,-0.01]]))],
+    big:    () => [bigEye(), bigEye()],
+    tickle: () => [poly(sc([[-0.024,0.02],[0.018,0],[-0.024,-0.02]])), poly(sc([[0.024,0.02],[-0.018,0],[0.024,-0.02]]))],
+    heart:  () => [heartMesh(eyeR*1.35), heartMesh(eyeR*1.35)],
+    sleepy: () => [stroke(sc([[-0.03,-0.002],[0,-0.008],[0.03,-0.002]])), stroke(sc([[-0.03,-0.002],[0,-0.008],[0.03,-0.002]]))],
+    tired:  () => [stroke(sc([[-0.03,-0.014],[0.028,0.006]])), stroke(sc([[-0.028,0.006],[0.03,-0.014]]))]
+  };
+  const hw = mouth.size.x / 2;
+  const MOUTH = {
+    bigSmile: () => stroke(sc([[-0.8,0.07],[-0.4,-0.1],[0.05,-0.15],[0.5,-0.09],[0.85,0.08]], hw), R*1.15),
+    o:        () => { const m = new THREE.Mesh(new THREE.TorusGeometry(0.026*s, R, 8, 28), ink); m.position.y = -0.01*s;
+                      const g = new THREE.Group(); g.add(m); return g; },
+    small:    () => stroke(sc([[-0.12,0],[0,-0.03],[0.12,0]], hw)),
+    wavy:     () => stroke(Array.from({ length: 9 }, (_, i) => { const t = i/8; return [(-0.35 + 0.7*t)*hw, 0.04*hw*Math.sin(Math.PI*4*t)]; }))
+  };
+
+  const root = new THREE.Group();
+  const f = { origEyes: eyes.map(e => e.m), origMouth: mouth.m, eyes: {}, mouths: {}, cur: 'default', popT: 1, active: [] };
+  for (const k in EYE){
+    const [L, Rr] = EYE[k]();
+    L.position.set(eyes[0].c.x, eyes[0].c.y, eyes[0].c.z);
+    Rr.position.set(eyes[1].c.x, eyes[1].c.y, eyes[1].c.z);
+    L.visible = Rr.visible = false; root.add(L, Rr);
+    f.eyes[k] = { L, R: Rr };
+  }
+  for (const k in MOUTH){
+    const m = MOUTH[k](); m.position.set(mouth.c.x, mouth.c.y, mouth.c.z);
+    m.visible = false; root.add(m); f.mouths[k] = m;
+  }
+  root.traverse(m => { if (m.isMesh) m.frustumCulled = false; });
+  head.attach(root);          // 머리 뼈를 따라 움직이도록
+  return f;
+}
+function applyExpression(o, name, dt){
+  const f = o.face;
+  if (!f) return;
+  if (f.cur !== name){
+    const E = EXPR[name] || EXPR.default;
+    for (const k in f.eyes){ const on = k === E.eyes; f.eyes[k].L.visible = on; f.eyes[k].R.visible = on; }
+    for (const k in f.mouths) f.mouths[k].visible = k === E.mouth;
+    for (const m of f.origEyes) m.visible = !E.eyes;
+    f.origMouth.visible = !E.mouth;
+    f.active = [...(E.eyes ? [f.eyes[E.eyes].L, f.eyes[E.eyes].R] : []), ...(E.mouth ? [f.mouths[E.mouth]] : [])];
+    f.popT = (name === 'blink' || f.cur === 'blink') ? 1 : 0;      // 깜빡임은 튀지 않게
+    if (f.popT >= 1) for (const p of f.active) p.scale.setScalar(1);
+    f.cur = name;
+  }
+  if (f.popT < 1){                                                  // 바뀔 때 "통"
+    f.popT = Math.min(1, f.popT + dt / 0.22);
+    const k = 0.55 + 0.45 * easeOutBack(f.popT);
+    for (const p of f.active) p.scale.setScalar(k);
+  }
+}
+function setExpr(name, dur){ ch.exprHold = { name, until: ch.time + dur }; }
+let petCombo = 0, lastPetCombo = 0;
+function leaderExpr(blinking){
+  if (ch.tf && ch.tf.t >= TF.melt + TF.hold) return 'surprise';
+  if (ch.manual && ch.manual.type === 'pet') return petCombo >= 3 ? 'hearts' : 'tickle';
+  if (J.phase === 'air') return 'surprise';
+  if (ch.exprHold && ch.time < ch.exprHold.until) return ch.exprHold.name;
+  if (ch.waving || ch.special === 'Happy' || ch.special === 'Dance') return 'smile';
+  if (ch.idleT > 10) return 'sleepy';
+  return blinking ? 'blink' : 'default';
+}
+
+/* =========================================================
+   이펙트 (파티클)
+   ========================================================= */
+let particles = null;
+function makeSpriteTexture(draw){
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'); draw(g);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function heartPath(g, cx, cy, s){
+  g.beginPath(); g.moveTo(cx, cy + s*0.35);
+  g.bezierCurveTo(cx - s*0.9, cy - s*0.25, cx - s*0.45, cy - s*0.95, cx, cy - s*0.45);
+  g.bezierCurveTo(cx + s*0.45, cy - s*0.95, cx + s*0.9, cy - s*0.25, cx, cy + s*0.35);
+  g.closePath();
+}
+function createParticles(scene){
+  const radial = (inner, outer) => makeSpriteTexture(g => {
+    const grd = g.createRadialGradient(32,32,0,32,32,32);
+    grd.addColorStop(0, inner); grd.addColorStop(1, outer); g.fillStyle = grd; g.fillRect(0,0,64,64);
+  });
+  const tex = {
+    heart: makeSpriteTexture(g => { heartPath(g, 32, 36, 30); g.fillStyle = '#F472B6'; g.fill();
+                                    g.lineWidth = 3; g.strokeStyle = '#FFFFFF'; g.stroke(); }),
+    note: makeSpriteTexture(g => { g.fillStyle = '#C4B5FD'; g.strokeStyle = '#5B3FA8'; g.lineWidth = 3;
+                                   g.font = 'bold 54px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+                                   g.strokeText('♪', 32, 34); g.fillText('♪', 32, 34); }),
+    sparkle: makeSpriteTexture(g => { g.fillStyle = '#F5F0FF'; g.beginPath();
+      for (let i=0;i<8;i++){ const r = i%2 ? 7 : 30, a = i*Math.PI/4 - Math.PI/2; g.lineTo(32 + r*Math.cos(a), 32 + r*Math.sin(a)); }
+      g.closePath(); g.shadowColor = '#A78BFA'; g.shadowBlur = 8; g.fill(); }),
+    puff: radial('rgba(237,233,254,0.95)', 'rgba(196,181,253,0)'),
+    dust: radial('rgba(225,215,240,0.85)', 'rgba(225,215,240,0)')
+  };
+  const CFG = {   // 수명(초), 크기(m, 1배 기준), 속도
+    heart:   { life: 1.2, size: 0.030, grow: 1.3, up: 0.09, spread: 0.04 },
+    note:    { life: 1.4, size: 0.035, grow: 1.1, up: 0.08, spread: 0.03 },
+    sparkle: { life: 0.8, size: 0.028, grow: 0.3, up: 0.03, spread: 0.16 },
+    puff:    { life: 0.6, size: 0.070, grow: 2.0, up: 0.05, spread: 0.14 },
+    dust:    { life: 0.5, size: 0.030, grow: 2.2, up: 0.01, spread: 0.16 }
+  };
+  const list = [];
+  return {
+    burst(type, pos, n = 6, scale = 1){
+      const c = CFG[type];
+      for (let i=0;i<n;i++){
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex[type], transparent: true, depthWrite: false }));
+        const a = Math.random()*Math.PI*2, r = (0.4 + Math.random()*0.6) * c.spread * scale;
+        sp.position.copy(pos);
+        const v = new THREE.Vector3(Math.cos(a)*r, (c.up + Math.random()*c.up*0.5) * scale, Math.sin(a)*r);
+        if (type === 'dust'){ sp.position.y += 0.005; }
+        sp.scale.setScalar(c.size * scale);
+        scene.add(sp);
+        list.push({ sp, v, t: 0, life: c.life * (0.8 + Math.random()*0.4), size: c.size*scale, grow: c.grow,
+                    wob: type === 'note' ? Math.random()*6 : 0, type });
+      }
+    },
+    update(dt){
+      for (let i = list.length - 1; i >= 0; i--){
+        const p = list[i]; p.t += dt;
+        const k = p.t / p.life;
+        if (k >= 1){ scene.remove(p.sp); p.sp.material.dispose(); list.splice(i, 1); continue; }
+        p.v.multiplyScalar(1 - Math.min(1, dt*2.2));
+        p.sp.position.addScaledVector(p.v, dt);
+        if (p.type === 'note' || p.type === 'heart') p.sp.position.x += Math.sin(p.t*6 + p.wob) * 0.012 * dt * 10 * p.size;
+        p.sp.scale.setScalar(p.size * (1 + (p.grow - 1) * k));
+        p.sp.material.opacity = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4;
+      }
+    }
+  };
+}
+const headPos = (pos, scale, up = 1.05) => new THREE.Vector3(pos.x, pos.y + BASE_HEIGHT*scale*up, pos.z);
+function fxLand(pos, scale = ch.userScale){ if (particles) particles.burst('dust', pos, 8, scale); }
+
+/* =========================================================
+   변신 (공 · 별 · 하트)
+   ========================================================= */
+const TF = { melt: 0.45, hold: 3.0, back: 0.45 };
+TF.total = TF.melt + TF.hold + TF.back;
+const SHAPES = ['ball', 'star', 'heart'];
+const SHAPE_NAME = { ball: '공', star: '별', heart: '하트' };
+function makeShapeMesh(kind, unitH){
+  const mat = new THREE.MeshStandardMaterial({ color: 0xB794F6, roughness: 0.45, metalness: 0.05 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1d1530, roughness: 0.3 });
+  const g = new THREE.Group();
+  let mesh, front;
+  if (kind === 'ball'){
+    mesh = new THREE.Mesh(new THREE.SphereGeometry(0.32, 32, 24), mat); front = 0.30;
+  } else {
+    const shape = new THREE.Shape();
+    if (kind === 'star'){
+      for (let i=0;i<10;i++){ const r = i%2 ? 0.2 : 0.46, a = Math.PI/2 + i*Math.PI/5;
+        const x = r*Math.cos(a), y = r*Math.sin(a); i ? shape.lineTo(x, y) : shape.moveTo(x, y); }
+      shape.closePath();
+    } else {   // heart (끝이 아래)
+      const s = 0.45;
+      shape.moveTo(0, -s*0.75);
+      shape.bezierCurveTo(-s*1.25, s*0.05, -s*0.6, s*1.05, 0, s*0.45);
+      shape.bezierCurveTo(s*0.6, s*1.05, s*1.25, s*0.05, 0, -s*0.75);
+    }
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.16, bevelEnabled: true, bevelThickness: 0.04,
+      bevelSize: 0.035, bevelSegments: 4, curveSegments: 24 });
+    geo.center();
+    mesh = new THREE.Mesh(geo, mat); front = 0.12;
+  }
+  g.add(mesh);
+  for (const sx of [-1, 1]){
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 10), eyeMat);
+    e.position.set(0.08*sx, 0.04, front); e.scale.z = 0.5; g.add(e);
+  }
+  g.userData.baseY = unitH * 0.42;
+  g.position.y = g.userData.baseY;
+  return g;
+}
+// tf: { t, shape } 또는 null. 연기 이펙트는 단계가 바뀌는 순간에 한 번씩
+function applyTransformVisual(o, tf, pos, scale, withSound){
+  if (!o.shapes) o.shapes = {};
+  const prevT = o.tfPrevT == null ? -1 : o.tfPrevT;
+  if (!tf){
+    if (o.tfPrevT != null){ o.fx.visible = true; o.fx.scale.set(1,1,1); for (const k in o.shapes) o.shapes[k].visible = false; }
+    o.tfPrevT = null; return;
+  }
+  const t = tf.t;
+  let shape = o.shapes[tf.shape];
+  if (!shape){ shape = o.shapes[tf.shape] = makeShapeMesh(tf.shape, o.unitH); o.scaler.add(shape); }
+  for (const k in o.shapes) if (k !== tf.shape) o.shapes[k].visible = false;
+  const crossed = edge => prevT < edge && t >= edge;
+  if (crossed(TF.melt) || crossed(TF.melt + TF.hold)){
+    if (particles) particles.burst('puff', headPos(pos, scale, 0.45), 12, scale);
+    if (withSound) sfx.poof();
+  }
+  if (t < TF.melt){                                   // 녹아내리기
+    const k = t / TF.melt;
+    o.fx.visible = true; shape.visible = false;
+    o.fx.scale.set(1 + 0.45*k, 1 - 0.8*k, 1 + 0.45*k);
+  } else if (t < TF.melt + TF.hold){                   // 다른 모양으로 통통
+    const u = t - TF.melt;
+    o.fx.visible = false; shape.visible = true;
+    const s = Math.max(0.001, easeOutBack(Math.min(1, u / 0.35)));
+    shape.scale.setScalar(s);
+    shape.position.y = shape.userData.baseY + Math.abs(Math.sin(u * 5.5)) * 0.22;
+    shape.rotation.y = Math.sin(u * 2.2) * 0.5;
+    shape.rotation.z = Math.sin(u * 5.5) * 0.12;
+  } else {                                             // 원래 모습으로
+    const k = Math.min(1, (t - TF.melt - TF.hold) / TF.back);
+    shape.visible = false; o.fx.visible = true;
+    const e = easeOutBack(k);
+    o.fx.scale.set(1.45 - 0.45*e, Math.max(0.05, 0.2 + 0.8*e), 1.45 - 0.45*e);
+  }
+  o.tfPrevT = t;
+}
+
+/* =========================================================
+   복제 (최대 5마리 · 원본을 살짝 늦게 따라 하기)
+   ========================================================= */
+const MAX_TOTAL = 5;
+const CLONE_SLOTS = [[-1.1, -0.35], [1.1, -0.35], [-0.55, -1.15], [0.55, -1.15]];   // 원본 기준 (좌우, 앞뒤)
+const clones = [];
+const trail = [];
+function pushHistory(snap){
+  snap.t = ch.time; trail.push(snap);
+  while (trail.length > 2 && trail[0].t < ch.time - 1.5) trail.shift();
+}
+function getSnapshot(delay){
+  const target = ch.time - delay;
+  for (let i = trail.length - 1; i >= 0; i--) if (trail[i].t <= target) return trail[i];
+  return trail[0];
+}
+const activeClones = () => clones.filter(c => !c.removing);
+function addClone(){
+  if (!ch.placed) return;
+  if (!ch.obj || ch.obj.kind !== 'glb'){ toast('복제는 Blender 캐릭터에서만 할 수 있어요'); return; }
+  const live = activeClones();
+  if (live.length >= MAX_TOTAL - 1){ toast(`최대 ${MAX_TOTAL}마리까지 늘어날 수 있어요`); return; }
+  const used = new Set(live.map(c => c.slot));
+  const slot = CLONE_SLOTS.findIndex((_, i) => !used.has(i));
+  const obj = createGlbCharacter(modelGltf);
+  world.scene.add(obj.root);
+  const shadow = new THREE.Mesh(shared.shadow.geometry, shared.shadow.material.clone());
+  shadow.rotation.x = -Math.PI/2; world.scene.add(shadow);
+  const sp = 0.2 * ch.userScale, [ox, oz] = CLONE_SLOTS[slot];
+  const pos = clampToArea(new THREE.Vector3(
+    ch.pos.x + (ox*Math.cos(ch.yaw) + oz*Math.sin(ch.yaw))*sp, ch.center.y,
+    ch.pos.z + (-ox*Math.sin(ch.yaw) + oz*Math.cos(ch.yaw))*sp));
+  const c = { obj, slot, shadow, pos, yaw: ch.yaw, popT: 0, removing: false, prevJumpY: 0, noteT: Math.random()*0.5,
+              delay: 0.08 + slot*0.06 + Math.random()*0.04 };
+  obj.root.position.copy(pos); obj.scaler.scale.setScalar(0.001);
+  clones.push(c);
+  if (particles) particles.burst('puff', headPos(pos, ch.userScale, 0.4), 12, ch.userScale);
+  sfx.poof();
+  toast(`메타몽 ${activeClones().length + 1}마리!`);
+  setExpr('surprise', 0.9);
+  if (Math.random() < 0.7) say(pick(LINES.clone), { soft: true });
+  updateUI();
+}
+function removeClone(){
+  const live = activeClones();
+  if (!live.length) return;
+  const c = live[live.length - 1];
+  c.removing = true;
+  if (particles) particles.burst('puff', headPos(c.pos, ch.userScale, 0.4), 12, ch.userScale);
+  sfx.poof();
+  toast(`메타몽 ${activeClones().length + 1}마리`);
+  updateUI();
+}
+function disposeClone(c){
+  world.scene.remove(c.obj.root); world.scene.remove(c.shadow); c.shadow.material.dispose();
+}
+function clearClones(){ while (clones.length) disposeClone(clones.pop()); trail.length = 0; }
+function updateClones(dt){
+  for (let i = clones.length - 1; i >= 0; i--){
+    const c = clones[i], o = c.obj, s = getSnapshot(c.delay);
+    if (!s) continue;
+    // 대형 위치: 원본 방향 기준으로 옆·뒤에 서기
+    const sp = 0.2 * s.scale, [ox, oz] = CLONE_SLOTS[c.slot];
+    const target = clampToArea(new THREE.Vector3(
+      s.pos.x + (ox*Math.cos(s.yaw) + oz*Math.sin(s.yaw))*sp, 0,
+      s.pos.z + (-ox*Math.sin(s.yaw) + oz*Math.cos(s.yaw))*sp));
+    const px = c.pos.x, pz = c.pos.z;
+    c.pos.x += (target.x - c.pos.x) * damp(5, dt);
+    c.pos.z += (target.z - c.pos.z) * damp(5, dt);
+    const speed = Math.hypot(c.pos.x - px, c.pos.z - pz) / Math.max(dt, 1e-4);
+    const wantYaw = speed > 0.03 ? Math.atan2(c.pos.x - px, c.pos.z - pz) : s.yaw;
+    c.yaw = wrap(c.yaw + wrap(wantYaw - c.yaw) * damp(8, dt));
+    let want = s.want;
+    if (want === 'Idle' && speed > 0.03) want = 'Walk';
+    if (want === 'Walk' && speed < 0.01) want = 'Idle';
+
+    o.root.position.set(c.pos.x, ch.center.y, c.pos.z);
+    o.root.rotation.y = c.yaw;
+    if (c.removing){
+      c.popT -= dt / 0.25;
+      if (c.popT <= 0){ disposeClone(c); clones.splice(i, 1); continue; }
+    } else c.popT = Math.min(1, c.popT + dt / 0.35);
+    const pop = c.removing ? c.popT : easeOutBack(c.popT);
+    o.scaler.scale.setScalar((BASE_HEIGHT / o.unitH) * s.scale * Math.max(0.001, pop));
+    updateGlbAnim(o, want, s.jumpId, s.scale, dt);
+    applyTransformVisual(o, s.tf, c.pos, s.scale, false);
+    applyExpression(o, s.expr || 'default', dt);
+
+    if (c.prevJumpY > 0.05 && s.jumpY === 0) fxLand(c.pos, s.scale);
+    c.prevJumpY = s.jumpY;
+    if (want === 'Dance' && (c.noteT -= dt) <= 0){ c.noteT = 0.7; particles.burst('note', headPos(c.pos, s.scale), 1, s.scale); }
+
+    const shs = 0.17 * s.scale * (1 - 0.35*s.jumpY) * Math.min(1, Math.max(0, pop)*1.5);
+    c.shadow.position.set(c.pos.x, ch.center.y + 0.001, c.pos.z);
+    c.shadow.scale.set(shs, shs, 1);
+    c.shadow.material.opacity = 0.5 * (1 - 0.45*s.jumpY);
+  }
+}
+
 /* ---------- 배치 / 시작 / 정지 / 초기화 ---------- */
 function placeAt(p){
   if (!ch.obj){
@@ -731,17 +1142,33 @@ function placeAt(p){
   ch.userScale = 1; ch.popT = 0; ch.placed = true;
   ch.pose = { ...NEUTRAL }; ch.walkPhase = 0; ch.moveBlend = 0; ch.jump = null; ch.waving = false;
   shared.area.position.set(p.x, p.y + 0.0015, p.z); shared.area.visible = true;
-  ch.manual = null; ch.special = null; ch.talkTimer = 8;
+  ch.manual = null; ch.special = null; ch.talkTimer = 8; ch.idleT = 0; ch.exprHold = null;
   if (ch.obj.kind === 'glb' && ch.obj.actions.Happy) ch.manual = { type: 'happy', t: 0 };   // 등장할 때 기뻐하기
   sfx.place();
+  setTimeout(() => { if (ch.placed && particles) particles.burst('sparkle', headPos(ch.pos, ch.userScale, 0.6), 14, ch.userScale); }, 150);
   setTimeout(() => { if (ch.placed) say(pick(LINES.place)); }, 550);
   updateUI();
 }
-function cancelActions(){ ch.action = null; ch.manual = null; ch.waving = false; ch.special = null; }
+function cancelActions(){
+  if (ch.tf && particles){ particles.burst('puff', headPos(ch.pos, ch.userScale, 0.45), 10, ch.userScale); }
+  ch.action = null; ch.manual = null; ch.waving = false; ch.special = null; ch.tf = null;
+}
+function petHearts(){ if (particles) particles.burst('heart', headPos(ch.pos, ch.userScale, 0.9), 5, ch.userScale); sfx.heart(); }
+let lastPet = 0;
+function pet(){
+  if (!ch.placed) return;
+  const now = performance.now();
+  if (now - lastPet < 700) return;
+  lastPet = now;
+  petCombo = now - lastPetCombo < 3500 ? petCombo + 1 : 1;   // 여러 번 쓰다듬으면 하트눈
+  lastPetCombo = now; ch.idleT = 0;
+  if (ch.manual && ch.manual.type === 'pet'){ petHearts(); ch.manual.t = Math.min(ch.manual.t, 0.3); return; }
+  doManual('pet');
+}
 function startLoop(){
   if (ch.looping && !ch.manual) return;
   cancelActions();
-  ch.looping = true; ch.pauseTimer = 0.15; ch.talkTimer = 3 + Math.random()*3;
+  ch.looping = true; ch.idleT = 0; ch.pauseTimer = 0.15; ch.talkTimer = 3 + Math.random()*3;
   sfx.start(); toast('랜덤 동작 시작!');
   updateUI();
 }
@@ -754,12 +1181,14 @@ function stopAll(){
 // 사용자가 직접 지시한 동작
 function doManual(type, extra = {}){
   if (!ch.placed) return;
-  if (type === 'faceWave'){
-    ch.action = null; ch.waving = false; ch.special = null;   // 랜덤 반복 중이면 인사 후 이어서 반복
+  if (type === 'faceWave' || type === 'pet'){
+    if (ch.tf) cancelActions();                      // 변신 중이면 원래 모습으로
+    ch.action = null; ch.waving = false; ch.special = null;   // 랜덤 반복 중이면 반응 후 이어서 반복
   } else {
     ch.looping = false; cancelActions();        // 탭 이동·동작 버튼은 랜덤 반복을 멈춤
   }
   ch.manual = { type, t: 0, ...extra };
+  ch.idleT = 0;
   updateUI();
 }
 function clampToArea(p){
@@ -771,7 +1200,7 @@ function clampToArea(p){
   return out;
 }
 function resetPlacement(){
-  ch.looping = false; cancelActions(); hideBubble();
+  ch.looping = false; cancelActions(); hideBubble(); clearClones();
   ch.jump = null; ch.placed = false; ch.userScale = 1;
   if (ch.obj) ch.obj.root.visible = false;
   shared.shadow.visible = false; shared.area.visible = false;
@@ -841,8 +1270,32 @@ function updateCharacter(dt){
   o.root.rotation.y = ch.yaw;
   if (ch.popT < 1) ch.popT = Math.min(1, ch.popT + dt / 0.4);
   o.scaler.scale.setScalar(charScale() * Math.max(0.001, easeOutBack(ch.popT)));
-  if (o.kind === 'glb') updateGlbAnimation(o, dt); else applyRobotPose(o, p, dt);
+  const want = leaderWant();
+  if (o.kind === 'glb') updateGlbAnim(o, want, ch.jump ? ch.jump.id : 0, ch.userScale, dt); else applyRobotPose(o, p, dt);
+  applyTransformVisual(o, ch.tf, ch.pos, ch.userScale, true);
+  // 표정: 깜빡임 · 오래 가만히 있으면 졸림
+  ch.eyeBlinkT -= dt;
+  if (ch.eyeBlinkT <= -0.13) ch.eyeBlinkT = 2 + Math.random()*3;
+  const still = !ch.looping && !ch.manual && !ch.moving && !ch.jump && !ch.tf;
+  const wasSleepy = ch.idleT > 10;
+  ch.idleT = still ? ch.idleT + dt : 0;
+  if (!wasSleepy && ch.idleT > 10) say('졸려…', { soft: true });
+  const expr = leaderExpr(ch.eyeBlinkT < 0);
+  applyExpression(o, expr, dt);
+  // 이펙트: 손 흔들 때 하트, 춤출 때 음표
+  if (particles){
+    if (ch.waving && !ch.tf && (ch.waveFxT -= dt) <= 0){ ch.waveFxT = 0.55; particles.burst('heart', headPos(ch.pos, ch.userScale, 1.0), 1, ch.userScale); }
+    if (want === 'Dance' && (ch.noteT -= dt) <= 0){ ch.noteT = 0.6; particles.burst('note', headPos(ch.pos, ch.userScale), 1, ch.userScale); }
+  }
   updateShadow();
+  // 복제들이 따라 할 수 있도록 상태 기록
+  pushHistory({ pos: ch.pos.clone(), yaw: ch.yaw, want, jumpId: ch.jump ? ch.jump.id : 0, jumpY: J.y,
+                scale: ch.userScale, tf: ch.tf ? { t: ch.tf.t, shape: ch.tf.shape } : null, expr });
+  updateClones(dt);
+}
+function frame(dt){
+  updateCharacter(dt);
+  if (particles) particles.update(dt);
 }
 function applyRobotPose(o, p, dt){
   o.legs.L.rotation.x = p.hipL; o.legs.R.rotation.x = p.hipR;
@@ -938,7 +1391,7 @@ function initSim(){
   const clock = new THREE.Clock();
   simRenderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.05);
-    updateCharacter(dt);
+    frame(dt);
     const follow = ch.placed ? ch.pos : new THREE.Vector3(0, 0, 0.05);
     orbit.target.x += (follow.x - orbit.target.x) * damp(2, dt);
     orbit.target.z += (follow.z - orbit.target.z) * damp(2, dt);
@@ -1053,7 +1506,7 @@ async function startAR(){
       if (!stage) return;
       const now = performance.now();
       const dt = Math.min((now - last) / 1000, 0.05); last = now;
-      updateCharacter(dt);
+      frame(dt);
       // 배치 전: 화면 가운데가 가리키는 표면에 표시
       if (!ch.placed){
         const p = stage.hitTestSurface(new THREE.Vector2(0, 0));
@@ -1102,7 +1555,7 @@ async function startAR(){
    터치 / 마우스 입력 (두 모드 공용)
    ========================================================= */
 const pointers = new Map();
-let tap = null, pinch = null, lastSingle = null;
+let tap = null, pinch = null, lastSingle = null, longPressTimer = 0;
 const scaleInfo = $('scaleInfo');
 let scaleInfoTimer = 0;
 function showScaleInfo(){
@@ -1119,10 +1572,16 @@ function bindInput(canvas){
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 1){
-      tap = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
+      tap = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, rub: 0, consumed: false,
+              onChar: !!(ch.placed && stage && hitCharacter(toNDC(e.clientX, e.clientY), e.clientX, e.clientY)) };
       lastSingle = { x: e.clientX, y: e.clientY };
+      if (tap.onChar){   // 길게 누르기 = 쓰다듬기
+        const me = tap;
+        clearTimeout(longPressTimer);
+        longPressTimer = setTimeout(() => { if (tap === me && !me.moved){ me.consumed = true; pet(); } }, 600);
+      }
     } else {
-      tap = null;
+      tap = null; clearTimeout(longPressTimer);
       if (pointers.size === 2){ const f = twoFinger(); pinch = { d0: f.d, a0: f.ang, s0: ch.userScale, y0: ch.yaw }; }
     }
   });
@@ -1130,8 +1589,12 @@ function bindInput(canvas){
     if (!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 1 && lastSingle){
-      if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) tap.moved = true;
-      if (world.mode === 'sim' && (!tap || tap.moved)){
+      if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10){ tap.moved = true; clearTimeout(longPressTimer); }
+      if (tap && tap.onChar){
+        // 캐릭터 위를 문지르면 쓰다듬기 (시점은 돌리지 않음)
+        tap.rub += Math.abs(e.clientX - lastSingle.x) + Math.abs(e.clientY - lastSingle.y);
+        if (tap.rub > 70){ tap.rub = 0; tap.consumed = true; pet(); }
+      } else if (world.mode === 'sim' && (!tap || tap.moved)){
         orbit.az -= (e.clientX - lastSingle.x) * 0.006;
         orbit.el = clamp(orbit.el + (e.clientY - lastSingle.y) * 0.004, 0.3, 1.4);
       }
@@ -1147,10 +1610,11 @@ function bindInput(canvas){
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
     if (pointers.size === 0){
-      if (tap && !tap.moved && performance.now() - tap.t < 500) handleTap(tap.x, tap.y);
+      clearTimeout(longPressTimer);
+      if (tap && !tap.moved && !tap.consumed && performance.now() - tap.t < 500) handleTap(tap.x, tap.y);
       tap = null; pinch = null; lastSingle = null;
     } else if (pointers.size === 1){
-      pinch = null; tap = null;
+      pinch = null; tap = null; clearTimeout(longPressTimer);
       const p = [...pointers.values()][0]; lastSingle = { x: p.x, y: p.y };
     }
   };
@@ -1171,7 +1635,8 @@ function toNDC(x, y){
 }
 function hitCharacter(ndc, x, y){
   raycaster.setFromCamera(ndc, world.camera);
-  if (raycaster.intersectObject(ch.obj.hit, false).length) return true;
+  const hits = [ch.obj.hit, ...activeClones().map(c => c.obj.hit)];
+  if (raycaster.intersectObjects(hits, false).length) return true;
   const r = world.canvas.getBoundingClientRect();
   const h = BASE_HEIGHT * ch.userScale;
   const c = ch.pos.clone().add(new THREE.Vector3(0, h*0.5, 0)).project(world.camera);
@@ -1231,7 +1696,13 @@ function setMode(mode){
 }
 function updateUI(){
   stopBtn.disabled = !ch.looping && !ch.manual;
-  document.querySelectorAll('#actList .chip').forEach(b => b.disabled = !ch.placed);
+  const glb = ch.obj && ch.obj.kind === 'glb', nClones = activeClones().length;
+  document.querySelectorAll('#actList .chip').forEach(b => {
+    const act = b.dataset.act;
+    b.disabled = !ch.placed
+      || (act === 'cloneAdd' && (!glb || nClones >= MAX_TOTAL - 1))
+      || (act === 'cloneRemove' && nClones === 0);
+  });
   resetBtn.disabled = !ch.placed;
   const ar = world.mode === 'ar';
   hintEl.textContent = !ch.placed
@@ -1243,7 +1714,10 @@ function updateUI(){
 stopBtn.addEventListener('click', () => stopAll());
 // 동작 버튼 (1회 실행)
 document.querySelectorAll('#actList .chip').forEach(b => b.addEventListener('click', () => {
-  sfx.click(); doManual(b.dataset.act);
+  sfx.click();
+  if (b.dataset.act === 'cloneAdd') addClone();
+  else if (b.dataset.act === 'cloneRemove') removeClone();
+  else doManual(b.dataset.act);
 }));
 // 동작 버튼 줄 접기/펼치기
 const actToggle = $('actToggle'), actList = $('actList');
